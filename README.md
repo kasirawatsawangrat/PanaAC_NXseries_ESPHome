@@ -142,3 +142,5 @@ full topic contract, payloads, and the reconnect-republish behaviour.
 ## S-18PU3TA and Nanoe X
 
 See [NANOEX.md](NANOEX.md) for setup, switch behavior and checks.
+
+The NX profile now enables Nanoe X on startup and exposes thermostat presets. See [dashboard YAML](home-assistant/thermostat.yaml).

@@ -12,6 +12,7 @@ code = """
 #include <span>
 #include <cassert>
 #include <cstdio>
+#include <functional>
 namespace esphome::panaac_v2 {
 """ + section('inline climate::ClimateFanMode fan_level_to_standard','}  // namespace') + """
 struct Harness {
@@ -19,9 +20,17 @@ struct Harness {
   bool nx_=true,supports_powerful_=false,supports_eco_=false,supports_quiet_=false,swing_horizontal_=false;
   int sends=0, reports=0;
   int *nanoex_switch_=&sends;
-  void transmit_data_(){++sends;}
+  bool supports_cool_=true, supports_heat_=false, supports_fan_only_=true, fan_5level_=true;
+  bool nx_nanoex_(){return nx_ && nanoex_switch_;}
+  void sync_to_climate_(){}
+  void update_selects_(){}
+  std::function<void()> timer;
+  void cancel_timeout(const char*){ timer=nullptr; }
+  void set_timeout(const char*, unsigned, std::function<void()> cb){ timer=cb; }
+  void transmit_data_(){cancel_timeout("nx_start"); ++sends;}
+  void run_timer(){auto cb=timer; timer=nullptr; if(cb) cb();}
   void publish_state_by_mode_(){++reports;}
-""" + section('void PanaACV2Climate::set_nanoex(', 'void PanaACV2Climate::publish_state_by_mode_').replace('PanaACV2Climate::','') + section('bool PanaACV2Climate::decode_state_(', 'bool PanaACV2Climate::decode_and_apply_').replace('PanaACV2Climate::','') + """
+""" + section('void PanaACV2Climate::set_nanoex(', 'void PanaACV2Climate::publish_state_by_mode_').replace('PanaACV2Climate::','') + section('bool PanaACV2Climate::decode_state_(', '}  // namespace esphome::panaac_v2').replace('PanaACV2Climate::','') + """
   auto encode(){
 """ + section('  static const std::array<uint8_t, 8> FIRST_FRAME', '#if (ESPHOME_LOG_LEVEL') + """
     return second_frame;
@@ -54,6 +63,25 @@ code+="""
   h.set_nanoex(false);
   assert(h.sends==1 && h.reports==2);
   for(int i=32;i<=60;++i){h.ac_state.temp=i/2.0f; assert(h.encode()[6]==i);}
+  using namespace esphome::climate;
+  for(auto mode : {CLIMATE_MODE_COOL,CLIMATE_MODE_DRY,CLIMATE_MODE_FAN_ONLY}){
+    assert(nx_start(CLIMATE_MODE_OFF,mode));
+    assert(!nx_start(mode,mode));
+    assert(!nx_start(mode,CLIMATE_MODE_COOL));
+    assert(!nx_start(mode,CLIMATE_MODE_OFF));
+  }
+  Harness remote;
+  auto start=h.encode();
+  auto stop=start; stop[5]--;stop[18]--;
+  assert(remote.decode_and_apply_(start) && remote.timer);
+  remote.run_timer();
+  assert(remote.sends==1 && remote.ac_state.nanoex);
+  assert(remote.decode_and_apply_(start) && !remote.timer && !remote.ac_state.nanoex);
+  assert(remote.decode_and_apply_(stop) && remote.decode_and_apply_(start));
+  assert(remote.timer && remote.decode_and_apply_(stop));
+  remote.run_timer();
+  assert(remote.sends==1 && remote.ac_state.mode==CLIMATE_MODE_OFF);
+  puts("PASS: startup modes, manual off, remote correction and cancellation");
   puts("PASS: 10 complete frames, synthetic OFF variants, bad checksums, switch and 29 setpoints");
 }
 """

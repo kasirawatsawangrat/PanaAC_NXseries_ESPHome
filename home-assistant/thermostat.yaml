@@ -1,0 +1,14 @@
+# Home Assistant dashboard > Edit > Add card > Manual
+# Replace the example climate ID below. Do not put this file in ESPHome YAML.
+type: thermostat
+entity: climate.panasonic_cassette
+name: Panasonic Cassette
+features:
+  - type: climate-hvac-modes
+    hvac_modes: [cool, dry, fan_only, "off"]
+  - type: climate-fan-modes
+    style: dropdown
+  - type: climate-swing-modes
+    style: dropdown
+  - type: climate-preset-modes
+    style: dropdown

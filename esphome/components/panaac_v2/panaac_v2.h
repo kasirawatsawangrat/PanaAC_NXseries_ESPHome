@@ -149,6 +149,7 @@ class PanaACV2Climate : public climate::Climate,
   std::string topic_prefix_;
   bool mqtt_enabled_{false};
 
+  bool nx_nanoex_() const { return this->nx_ && this->nanoex_switch_ != nullptr; }
   bool nx_{false};
   NanoeXSwitch *nanoex_switch_{nullptr};
   bool supports_cool_{true};

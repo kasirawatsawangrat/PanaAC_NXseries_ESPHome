@@ -250,3 +250,5 @@ Install the Home Assistant custom integration from
 ## S-18PU3TA installation
 
 See [NANOEX.md](NANOEX.md) and the fragment in esphome/s18pu3ta.yaml.
+
+For a v1 Nanoe X upgrade use the component patch described in NANOEX.md. Keep the nanoex block.

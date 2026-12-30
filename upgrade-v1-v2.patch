@@ -1,0 +1,187 @@
+diff --git a/esphome/components/panaac_v2/panaac_v2.cpp b/esphome/components/panaac_v2/panaac_v2.cpp
+index 96c75fe..fe8057f 100644
+--- a/esphome/components/panaac_v2/panaac_v2.cpp
++++ b/esphome/components/panaac_v2/panaac_v2.cpp
+@@ -45,6 +45,15 @@ inline climate::ClimateFanMode fan_level_to_standard(FanLevel level) {
+   }
+ }
+ 
++constexpr const char *NX_ON = "Nanoe X On";
++constexpr const char *NX_OFF = "Nanoe X Off";
++
++inline bool nx_start(climate::ClimateMode old_mode, climate::ClimateMode mode) {
++  return old_mode == climate::CLIMATE_MODE_OFF &&
++         (mode == climate::CLIMATE_MODE_COOL || mode == climate::CLIMATE_MODE_DRY ||
++          mode == climate::CLIMATE_MODE_FAN_ONLY);
++}
++
+ inline bool mode_supports_preset(climate::ClimateMode mode) {
+   return mode == climate::CLIMATE_MODE_AUTO || mode == climate::CLIMATE_MODE_COOL ||
+          mode == climate::CLIMATE_MODE_DRY;
+@@ -95,6 +104,9 @@ void PanaACV2Climate::setup() {
+   if (this->mqtt_enabled_)
+     ESP_LOGCONFIG(TAG, "  Topic prefix: %s", this->topic_prefix_.c_str());
+ 
++  if (this->nx_nanoex_())
++    this->set_supported_custom_presets({NX_OFF, NX_ON});
++
+   // Register the Panasonic fan-level strings as Climate custom fan modes (BOTH modes) so the fan
+   // levels are selectable directly from the climate card's Fan Mode. Auto/Quiet are NOT custom —
+   // they are the standard CLIMATE_FAN_AUTO/CLIMATE_FAN_QUIET enums (advertised in traits()) so the
+@@ -169,6 +181,8 @@ void PanaACV2Climate::setup() {
+                     this->mode == climate::CLIMATE_MODE_HEAT_COOL || this->mode == climate::CLIMATE_MODE_HEAT))
+     this->mode = climate::CLIMATE_MODE_OFF;
+   this->ac_state.mode = this->mode;
++  if (this->nx_nanoex_())
++    this->ac_state.nanoex = !this->has_custom_preset() || strcmp(this->get_custom_preset().c_str(), NX_OFF) != 0;
+   if (this->nanoex_switch_ != nullptr)
+     this->nanoex_switch_->publish_state(this->ac_state.nanoex);
+   this->ac_state.preset = PANAAC_PRESET_NONE;
+@@ -348,7 +362,10 @@ void PanaACV2Climate::sync_to_climate_() {
+     this->swing_mode = ac_state.swing_mode;
+   }
+ 
+-  this->set_preset_(preset_to_climate(ac_state.preset));
++  if (this->nx_nanoex_())
++    this->set_custom_preset_(ac_state.nanoex ? NX_ON : NX_OFF);
++  else
++    this->set_preset_(preset_to_climate(ac_state.preset));
+   this->update_action_();
+ }
+ 
+@@ -406,6 +423,7 @@ void PanaACV2Climate::set_nanoex(bool enabled) {
+   if (this->nanoex_switch_ == nullptr || enabled == this->ac_state.nanoex)
+     return;
+   this->ac_state.nanoex = enabled;
++  this->sync_to_climate_();
+   this->publish_state_by_mode_();
+   if (this->ac_state.mode != climate::CLIMATE_MODE_OFF)
+     this->transmit_data_();
+@@ -462,6 +480,8 @@ void PanaACV2Climate::control(const climate::ClimateCall &call) {
+       mode = climate::CLIMATE_MODE_OFF;
+     }
+     if (this->ac_state.mode != mode) {
++      if (this->nx_nanoex_() && nx_start(this->ac_state.mode, mode))
++        this->ac_state.nanoex = true;
+       this->ac_state.mode = mode;
+       changed = true;
+     }
+@@ -471,6 +491,15 @@ void PanaACV2Climate::control(const climate::ClimateCall &call) {
+     this->ac_state.preset = PANAAC_PRESET_NONE;
+     changed = true;
+   }
++  bool nx_preset_changed = false;
++  if (this->nx_nanoex_() && call.has_custom_preset()) {
++    const char *value = call.get_custom_preset().c_str();
++    if (strcmp(value, NX_ON) == 0 || strcmp(value, NX_OFF) == 0) {
++      const bool enabled = strcmp(value, NX_ON) == 0;
++      nx_preset_changed = enabled != this->ac_state.nanoex;
++      this->ac_state.nanoex = enabled;
++    }
++  }
+   if (call.get_preset().has_value()) {
+     Preset requested = this->ac_state.preset;
+     bool valid_preset = true;
+@@ -618,7 +647,12 @@ void PanaACV2Climate::control(const climate::ClimateCall &call) {
+     changed = true;
+   }
+ 
+-  if (changed) {
++  if (nx_preset_changed && !changed && this->ac_state.mode == climate::CLIMATE_MODE_OFF) {
++    this->sync_to_climate_();
++    this->publish_state_by_mode_();
++    return;
++  }
++  if (changed || nx_preset_changed) {
+     this->sync_to_climate_();
+     if (this->mqtt_command_active_) {
+       // A v2 MQTT set command is applying multiple fields atomically. control() is reached here
+@@ -734,6 +768,8 @@ void PanaACV2Climate::publish_state_() {
+                           : fan_level_to_str(this->ac_state.fan_level);
+     if (this->supports_powerful_ || this->supports_eco_)
+       root["preset_mode"] = preset_to_str(this->ac_state.preset);
++    else if (this->nx_nanoex_())
++      root["preset_mode"] = this->ac_state.nanoex ? NX_ON : NX_OFF;
+     root["swing_mode"] = swing_v_pos_to_str(this->ac_state.swing_v_pos);
+     if (this->swing_horizontal_)
+       root["swing_horizontal_mode"] = swing_h_pos_to_str(this->ac_state.swing_h_pos);
+@@ -777,6 +813,11 @@ void PanaACV2Climate::publish_traits_() {
+     if (this->supports_powerful_)
+       fan_modes.add(STR_FAN_POWERFUL);
+ 
++    if (this->nx_nanoex_()) {
++      JsonArray nx_modes = root["preset_modes"].to<JsonArray>();
++      nx_modes.add(NX_OFF);
++      nx_modes.add(NX_ON);
++    }
+     JsonArray swing_modes = root["swing_modes"].to<JsonArray>();
+     swing_modes.add(STR_SWINGV_AUTO);
+     swing_modes.add(STR_SWINGV_HIGHEST);
+@@ -844,7 +885,12 @@ void PanaACV2Climate::on_set_json_(const std::string &topic, JsonObject root) {
+   call.perform();
+   const bool fan_changed = this->ac_state.fan_level != previous_fan_level;
+ 
+-  if (root["preset_mode"].is<const char *>()) {
++  bool nx_value = this->ac_state.nanoex;
++  if (this->nx_nanoex_() && root["preset_mode"].is<const char *>()) {
++    const char *name = root["preset_mode"];
++    if (strcmp(name, NX_ON) == 0 || strcmp(name, NX_OFF) == 0)
++      nx_value = strcmp(name, NX_ON) == 0;
++  } else if (root["preset_mode"].is<const char *>()) {
+     Preset requested = PANAAC_PRESET_NONE;
+     const char *value = root["preset_mode"];
+     if (!parse_preset(value, requested) ||
+@@ -880,10 +926,10 @@ void PanaACV2Climate::on_set_json_(const std::string &topic, JsonObject root) {
+       swing_changed = true;
+   }
+ 
+-  bool nanoex_changed = this->nanoex_switch_ != nullptr && root["nanoex"].is<bool>() &&
+-                        root["nanoex"].as<bool>() != this->ac_state.nanoex;
+-  if (nanoex_changed)
+-    this->ac_state.nanoex = root["nanoex"].as<bool>();
++  if (this->nanoex_switch_ != nullptr && root["nanoex"].is<bool>())
++    nx_value = root["nanoex"].as<bool>();
++  const bool nanoex_changed = nx_value != this->ac_state.nanoex;
++  this->ac_state.nanoex = nx_value;
+ 
+   // Exactly one emit for the whole command, only if something actually changed.
+   this->mqtt_command_active_ = false;
+@@ -900,6 +946,8 @@ void PanaACV2Climate::on_set_json_(const std::string &topic, JsonObject root) {
+ // ---------------- IR transmit ----------------
+ 
+ void PanaACV2Climate::transmit_data_() {
++  if (this->nx_nanoex_())
++    this->cancel_timeout("nx_start");
+   static const std::array<uint8_t, 8> FIRST_FRAME = {0x02, 0x20, 0xE0, 0x04, 0x00, 0x00, 0x00, 0x06};
+   std::array<uint8_t, 19> second_frame = {0x02, 0x20, 0xE0, 0x04, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00,
+                                           0x00, 0x0E, 0xE0, 0x00, 0x00, 0x89, 0x00, 0x00, 0x00};
+@@ -1256,6 +1304,17 @@ bool PanaACV2Climate::decode_and_apply_(std::span<const uint8_t> state_bytes) {
+     return false;
+   if (this->nx_ && decoded.mode == climate::CLIMATE_MODE_FAN_ONLY)
+     decoded.temp = this->ac_state.temp;
++  if (this->nx_nanoex_()) {
++    // Only a valid physical OFF -> running frame can schedule a correction.
++    // Cancel on any newer accepted frame or local IR send.
++    this->cancel_timeout("nx_start");
++    if (nx_start(this->ac_state.mode, decoded.mode) && !decoded.nanoex) {
++      this->set_timeout("nx_start", 400, [this]() {
++        if (this->ac_state.mode != climate::CLIMATE_MODE_OFF && !this->ac_state.nanoex)
++          this->set_nanoex(true);
++      });
++    }
++  }
+   this->ac_state = decoded;
+   this->sync_to_climate_();
+   this->update_selects_();
+diff --git a/esphome/components/panaac_v2/panaac_v2.h b/esphome/components/panaac_v2/panaac_v2.h
+index 41c9f86..49f3d2d 100644
+--- a/esphome/components/panaac_v2/panaac_v2.h
++++ b/esphome/components/panaac_v2/panaac_v2.h
+@@ -149,6 +149,7 @@ class PanaACV2Climate : public climate::Climate,
+   std::string topic_prefix_;
+   bool mqtt_enabled_{false};
+ 
++  bool nx_nanoex_() const { return this->nx_ && this->nanoex_switch_ != nullptr; }
+   bool nx_{false};
+   NanoeXSwitch *nanoex_switch_{nullptr};
+   bool supports_cool_{true};

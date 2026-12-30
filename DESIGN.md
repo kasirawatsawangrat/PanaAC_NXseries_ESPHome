@@ -300,3 +300,9 @@ a partial set payload such as {"nanoex":true} updates it. Combined commands use 
 A preference-only change while off publishes without transmitting. The s18pu3ta profile fixes
 byte 5 mask 0x08 even on OFF and uses 0x36 for Fan only, preserving the previous target internally.
 See NANOEX.md for limits. The profile and switch are opt-in.
+
+When both s18pu3ta and nanoex are configured, Off to a supported running mode sets the requested
+preference true before sending the first packet. The physical remote path can send a delayed
+correction as described in NANOEX.md. Native climate and v2 MQTT expose the same custom
+preset_modes ["Nanoe X Off", "Nanoe X On"]. MQTT preset_mode accepts either string.
+An explicit nanoex boolean takes precedence over preset_mode in the same payload.
