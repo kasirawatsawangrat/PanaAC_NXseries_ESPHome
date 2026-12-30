@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import esphome.codegen as cg
-from esphome.components import climate, remote_base, select, sensor
+from esphome.components import climate, remote_base, select, sensor, switch
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.const import (
@@ -29,7 +29,7 @@ from esphome.const import (
 from esphome.components.remote_base import CONF_RECEIVER_ID, CONF_TRANSMITTER_ID
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["climate", "select", "sensor"]
+AUTO_LOAD = ["climate", "select", "sensor", "switch"]
 DEPENDENCIES = ["remote_transmitter", "climate"]
 # `mqtt` is a soft dependency: the v2 MQTT features (topic_prefix) require a `mqtt:` block, which
 # defines USE_MQTT and compiles in the CustomMQTTDevice code path. Without a `mqtt:` block
@@ -47,6 +47,9 @@ PanaACV2Climate = panaac_v2_ns.class_(
 PanaACV2SwingV = panaac_v2_ns.class_('PanaACV2SwingV', select.Select, cg.Component)
 PanaACV2SwingH = panaac_v2_ns.class_('PanaACV2SwingH', select.Select, cg.Component)
 
+NanoeXSwitch = panaac_v2_ns.class_("NanoeXSwitch", switch.Switch)
+CONF_NANOEX = "nanoex"
+CONF_NX = "s18pu3ta"
 CONF_TOPIC_PREFIX = "topic_prefix"
 CONF_HIDE_LEGACY_COMPS = "hide_legacy_comps"
 CONF_SUPPORTS_COOL = "supports_cool"
@@ -73,6 +76,10 @@ def _validate_temp_step(value):
 
 
 CONFIG_SCHEMA = climate.climate_schema(PanaACV2Climate).extend({
+    cv.Optional(CONF_NX, default=False): cv.boolean,
+    cv.Optional(CONF_NANOEX): switch.switch_schema(
+        NanoeXSwitch, icon="mdi:air-purifier", block_inverted=True
+    ),
     cv.Required(CONF_RECEIVER_ID): cv.use_id(remote_base.RemoteReceiverBase),
     cv.Required(CONF_TRANSMITTER_ID): cv.use_id(remote_base.RemoteTransmitterBase),
     cv.Optional(CONF_TOPIC_PREFIX): cv.string,
@@ -159,6 +166,19 @@ async def to_code(config):
         # below. CONF_MQTT_ID is dropped above so ESPHome does not ALSO publish a standard MQTT
         # climate component that would duplicate the HA-integration climate; the native API is the
         # transport for the (optionally hidden) legacy climate.
+
+    if config[CONF_NX]:
+        config.update({CONF_SUPPORTS_COOL: True, CONF_SUPPORTS_FAN_ONLY: True,
+                       CONF_SUPPORTS_HEAT: False, CONF_SUPPORTS_QUIET: False,
+                       CONF_SUPPORTS_POWERFUL: False, CONF_SUPPORTS_ECO: False,
+                       CONF_SWING_HORIZONTAL: False, CONF_FAN_5LEVEL: True, CONF_TEMP_STEP: 0.5})
+        cg.add(var.set_nx(True))
+    if CONF_NANOEX in config:
+        sw_cfg = config[CONF_NANOEX]
+        if device_id is not None:
+            sw_cfg.setdefault(CONF_DEVICE_ID, device_id)
+        sw = await switch.new_switch(sw_cfg, var)
+        cg.add(var.set_nanoex_switch(sw))
 
     cg.add(var.set_supports_cool(config[CONF_SUPPORTS_COOL]))
     cg.add(var.set_supports_heat(config[CONF_SUPPORTS_HEAT]))

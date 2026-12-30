@@ -159,6 +159,7 @@ struct ClimateState {
   SwingVPos last_swing_v_pos;
   SwingHPos last_swing_h_pos;
   Preset preset;
+  bool nanoex{false};  // Requested setting, retained on AC power-off.
 };
 
 static const char *const STR_FAN_AUTO = "Auto";

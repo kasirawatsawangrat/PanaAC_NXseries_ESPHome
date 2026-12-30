@@ -18,6 +18,7 @@
 
 #include "definitions.h"
 #include "extra.h"
+#include "esphome/components/switch/switch.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/remote_base/remote_base.h"
 #include "esphome/components/sensor/sensor.h"
@@ -33,6 +34,16 @@
 #endif
 
 namespace esphome::panaac_v2 {
+
+class PanaACV2Climate;
+class NanoeXSwitch : public switch_::Switch {
+ public:
+  explicit NanoeXSwitch(PanaACV2Climate *parent) : parent_(parent) {}
+
+ protected:
+  void write_state(bool enabled) override;
+  PanaACV2Climate *parent_;
+};
 
 /** PanaAC v2 — Panasonic AC controller with two exposure modes.
  *
@@ -67,6 +78,9 @@ class PanaACV2Climate : public climate::Climate,
                         public remote_base::RemoteTransmittable {
  public:
   PanaACV2Climate();
+  void set_nx(bool enabled) { this->nx_ = enabled; }
+  void set_nanoex_switch(NanoeXSwitch *sw) { this->nanoex_switch_ = sw; }
+  void set_nanoex(bool enabled);
 
   void set_topic_prefix(const std::string &topic_prefix) { this->topic_prefix_ = topic_prefix; }
   void set_mqtt_enabled(bool enabled) { this->mqtt_enabled_ = enabled; }
@@ -135,6 +149,8 @@ class PanaACV2Climate : public climate::Climate,
   std::string topic_prefix_;
   bool mqtt_enabled_{false};
 
+  bool nx_{false};
+  NanoeXSwitch *nanoex_switch_{nullptr};
   bool supports_cool_{true};
   bool supports_heat_{false};
   bool supports_powerful_{false};

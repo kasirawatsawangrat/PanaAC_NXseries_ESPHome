@@ -291,3 +291,12 @@ a physical remote.
 Possible additions that fit the same MQTT contract:
 - power-consumption sensor via separate topic;
 - discovery using HA MQTT discovery instead of a custom integration.
+
+## Optional NX settings
+
+With nanoex configured, the switch and ClimateState share a preference at second-frame byte 17
+mask 0x04. The v2 traits include supports_nanoex=true. State includes the boolean nanoex, and
+a partial set payload such as {"nanoex":true} updates it. Combined commands use one transmit cycle.
+A preference-only change while off publishes without transmitting. The s18pu3ta profile fixes
+byte 5 mask 0x08 even on OFF and uses 0x36 for Fan only, preserving the previous target internally.
+See NANOEX.md for limits. The profile and switch are opt-in.

@@ -138,3 +138,7 @@ full topic contract, payloads, and the reconnect-republish behaviour.
 ## AI GENERATED CONTENTS
 
 - This PanaAC v2 project is vibe coded with the help of AI Agents (Codex & Claude), using various models cross checked each other - gpt 5.5, gpt 5.6, opus 4.6, glm 5.2, minimax-m3, kimi-k2.7-code).
+
+## S-18PU3TA and Nanoe X
+
+See [NANOEX.md](NANOEX.md) for setup, switch behavior and checks.

@@ -1,0 +1,458 @@
+diff --git a/DESIGN.md b/DESIGN.md
+index ddce7e9..c48fa08 100644
+--- a/DESIGN.md
++++ b/DESIGN.md
+@@ -291,3 +291,12 @@ a physical remote.
+ Possible additions that fit the same MQTT contract:
+ - power-consumption sensor via separate topic;
+ - discovery using HA MQTT discovery instead of a custom integration.
++
++## Optional NX settings
++
++With nanoex configured, the switch and ClimateState share a preference at second-frame byte 17
++mask 0x04. The v2 traits include supports_nanoex=true. State includes the boolean nanoex, and
++a partial set payload such as {"nanoex":true} updates it. Combined commands use one transmit cycle.
++A preference-only change while off publishes without transmitting. The s18pu3ta profile fixes
++byte 5 mask 0x08 even on OFF and uses 0x36 for Fan only, preserving the previous target internally.
++See NANOEX.md for limits. The profile and switch are opt-in.
+diff --git a/INSTALL.md b/INSTALL.md
+index 7b7596a..f3bc746 100644
+--- a/INSTALL.md
++++ b/INSTALL.md
+@@ -246,3 +246,7 @@ Install the Home Assistant custom integration from
+ | HA integration shows unavailable | MQTT broker not configured in HA, or topic prefix mismatch. |
+ | IR does not transmit | `ir_control: false`, or LED wiring/driver problem. |
+ | State updates from physical remote do not appear | `remote_receiver` tolerance/pin/wiring issue, or non-Panasonic remote protocol. |
++
++## S-18PU3TA installation
++
++See [NANOEX.md](NANOEX.md) and the fragment in esphome/s18pu3ta.yaml.
+diff --git a/NANOEX.md b/NANOEX.md
+new file mode 100644
+index 0000000..a2aa024
+--- /dev/null
++++ b/NANOEX.md
+@@ -0,0 +1,60 @@
++# Panasonic S-18PU3TA · Nanoe X
++
++Based on hoangminh1109/PanaAC_v2_ESPHome at 09a4bd6bd543cdd174fa160b3730c88a78b244da.
++The source folder and Git patch contain the same change. Choose one installation method.
++
++## Install in an existing fork
++
++Save your current work. From your fork's root, use the patch from the extracted ZIP, adjusting the path below.
++
++    git switch -c s18pu3ta-nanoex
++    git apply --check ../S18PU3TA.patch
++    git apply ../S18PU3TA.patch
++    git diff --stat
++
++If the check fails, compare your files with the included component and merge the differences manually.
++The patch also adds the example and the test. It does not edit your device YAML.
++
++## Install locally
++
++Copy esphome/components/panaac_v2 beside your device YAML under components/panaac_v2.
++Use the local external_components block in esphome/s18pu3ta.yaml. Remove any duplicate source for panaac_v2.
++If using your own Git source instead, commit and push to the selected branch first and make sure ESPHome
++loads that branch and path. Refresh the component cache if the new keys are unknown.
++
++## Configure either installation
++
++Keep your working receiver, transmitter, pin, ir_control, API, sensor and MQTT settings. Add only these
++lines inside your existing panaac_v2 block (same indentation as receiver_id).
++
++    s18pu3ta: true
++    nanoex:
++      name: "Nanoe X"
++
++Remove earlier experimental template switches and any hardcoded Nanoe X bit. The example YAML is a
++fragment. Keep your own IDs and device board configuration. Run esphome config and esphome compile
++on your own device YAML before flashing. This archive contains no firmware.
++
++The opt-in profile sets Cool, Dry, Fan only and Off, disables HVAC Auto, Heat, Quiet, Powerful, ECO
++and horizontal swing, and selects fan Auto + 1–5, vertical Auto + 1–5, 16–30 °C in 0.5 °C steps.
++These settings override any conflicting individual options. The separate nanoex block creates a native
++ESPHome switch. Its value is the requested preference. It starts false after an ESP reboot, survives AC
++power-off in RAM, and updates on accepted remote frames. No independent purifier mode is sent.
++An off-state switch change takes effect on the next start. It does not confirm physical AC status.
++The switch works with native API or standard ESPHome MQTT discovery. The custom HA card is unchanged.
++If discovery is disabled, use the native API or custom MQTT topics described in DESIGN.md.
++
++## Verify on the cassette
++
++1. Start Cool at 25.5 °C with auto fan and auto vertical swing. Enable Nanoe X and check the indicator.
++2. At VERBOSE the second frame should be 02 20 E0 04 00 39 33 80 AF 00 00 0E E0 00 00 89 00 04 1C.
++3. Try Dry and Fan only, then return to Cool. Fan only uses 0x36 from one capture. Confirm it fits your unit.
++4. Change Nanoe X on the physical remote. Check the switch follows when a complete valid packet arrives.
++   If the receiver drops the end of a frame, it cannot synchronize. IR timing and validation are unchanged.
++5. Turn off from Cool with Nanoe X enabled. The preference should remain on. Change it while off and
++   verify the AC stays off. The OFF mode field follows the observed Cool-to-Off frame. OFF directly from
++   Dry or Fan only has not been captured. The purpose of byte 5 bit 3 is unknown, but all complete captures set it.
++
++Run python tests/check_nx.py with ESPHome installed and g++ supporting C++20 for the packet checks.
++No live AC or broker is involved in those checks. The test extracts the component's packet encoding,
++decoding and switch methods into a host harness. It omits timing, GPIO and transport.
+diff --git a/README.md b/README.md
+index b8fea6a..90b9003 100644
+--- a/README.md
++++ b/README.md
+@@ -138,3 +138,7 @@ full topic contract, payloads, and the reconnect-republish behaviour.
+ ## AI GENERATED CONTENTS
+ 
+ - This PanaAC v2 project is vibe coded with the help of AI Agents (Codex & Claude), using various models cross checked each other - gpt 5.5, gpt 5.6, opus 4.6, glm 5.2, minimax-m3, kimi-k2.7-code).
++
++## S-18PU3TA and Nanoe X
++
++See [NANOEX.md](NANOEX.md) for setup, switch behavior and checks.
+diff --git a/esphome/components/panaac_v2/__init__.py b/esphome/components/panaac_v2/__init__.py
+index d2b67da..ac439b5 100644
+--- a/esphome/components/panaac_v2/__init__.py
++++ b/esphome/components/panaac_v2/__init__.py
+@@ -13,7 +13,7 @@
+ # limitations under the License.
+ 
+ import esphome.codegen as cg
+-from esphome.components import climate, remote_base, select, sensor
++from esphome.components import climate, remote_base, select, sensor, switch
+ import esphome.config_validation as cv
+ import esphome.final_validate as fv
+ from esphome.const import (
+@@ -29,7 +29,7 @@ from esphome.const import (
+ from esphome.components.remote_base import CONF_RECEIVER_ID, CONF_TRANSMITTER_ID
+ from esphome.types import ConfigType
+ 
+-AUTO_LOAD = ["climate", "select", "sensor"]
++AUTO_LOAD = ["climate", "select", "sensor", "switch"]
+ DEPENDENCIES = ["remote_transmitter", "climate"]
+ # `mqtt` is a soft dependency: the v2 MQTT features (topic_prefix) require a `mqtt:` block, which
+ # defines USE_MQTT and compiles in the CustomMQTTDevice code path. Without a `mqtt:` block
+@@ -47,6 +47,9 @@ PanaACV2Climate = panaac_v2_ns.class_(
+ PanaACV2SwingV = panaac_v2_ns.class_('PanaACV2SwingV', select.Select, cg.Component)
+ PanaACV2SwingH = panaac_v2_ns.class_('PanaACV2SwingH', select.Select, cg.Component)
+ 
++NanoeXSwitch = panaac_v2_ns.class_("NanoeXSwitch", switch.Switch)
++CONF_NANOEX = "nanoex"
++CONF_NX = "s18pu3ta"
+ CONF_TOPIC_PREFIX = "topic_prefix"
+ CONF_HIDE_LEGACY_COMPS = "hide_legacy_comps"
+ CONF_SUPPORTS_COOL = "supports_cool"
+@@ -73,6 +76,10 @@ def _validate_temp_step(value):
+ 
+ 
+ CONFIG_SCHEMA = climate.climate_schema(PanaACV2Climate).extend({
++    cv.Optional(CONF_NX, default=False): cv.boolean,
++    cv.Optional(CONF_NANOEX): switch.switch_schema(
++        NanoeXSwitch, icon="mdi:air-purifier", block_inverted=True
++    ),
+     cv.Required(CONF_RECEIVER_ID): cv.use_id(remote_base.RemoteReceiverBase),
+     cv.Required(CONF_TRANSMITTER_ID): cv.use_id(remote_base.RemoteTransmitterBase),
+     cv.Optional(CONF_TOPIC_PREFIX): cv.string,
+@@ -160,6 +167,19 @@ async def to_code(config):
+         # climate component that would duplicate the HA-integration climate; the native API is the
+         # transport for the (optionally hidden) legacy climate.
+ 
++    if config[CONF_NX]:
++        config.update({CONF_SUPPORTS_COOL: True, CONF_SUPPORTS_FAN_ONLY: True,
++                       CONF_SUPPORTS_HEAT: False, CONF_SUPPORTS_QUIET: False,
++                       CONF_SUPPORTS_POWERFUL: False, CONF_SUPPORTS_ECO: False,
++                       CONF_SWING_HORIZONTAL: False, CONF_FAN_5LEVEL: True, CONF_TEMP_STEP: 0.5})
++        cg.add(var.set_nx(True))
++    if CONF_NANOEX in config:
++        sw_cfg = config[CONF_NANOEX]
++        if device_id is not None:
++            sw_cfg.setdefault(CONF_DEVICE_ID, device_id)
++        sw = await switch.new_switch(sw_cfg, var)
++        cg.add(var.set_nanoex_switch(sw))
++
+     cg.add(var.set_supports_cool(config[CONF_SUPPORTS_COOL]))
+     cg.add(var.set_supports_heat(config[CONF_SUPPORTS_HEAT]))
+     cg.add(var.set_supports_fan_only(config[CONF_SUPPORTS_FAN_ONLY]))
+diff --git a/esphome/components/panaac_v2/definitions.h b/esphome/components/panaac_v2/definitions.h
+index 9bf6ec2..9884862 100644
+--- a/esphome/components/panaac_v2/definitions.h
++++ b/esphome/components/panaac_v2/definitions.h
+@@ -159,6 +159,7 @@ struct ClimateState {
+   SwingVPos last_swing_v_pos;
+   SwingHPos last_swing_h_pos;
+   Preset preset;
++  bool nanoex{false};  // Requested setting, retained on AC power-off.
+ };
+ 
+ static const char *const STR_FAN_AUTO = "Auto";
+diff --git a/esphome/components/panaac_v2/panaac_v2.cpp b/esphome/components/panaac_v2/panaac_v2.cpp
+index 55debc5..96c75fe 100644
+--- a/esphome/components/panaac_v2/panaac_v2.cpp
++++ b/esphome/components/panaac_v2/panaac_v2.cpp
+@@ -165,7 +165,12 @@ void PanaACV2Climate::setup() {
+ 
+   // Derive canonical ac_state from the restored Climate fields (do NOT transmit on boot — the
+   // AC must not be commanded just because the ESP booted).
++  if (this->nx_ && (this->mode == climate::CLIMATE_MODE_AUTO ||
++                    this->mode == climate::CLIMATE_MODE_HEAT_COOL || this->mode == climate::CLIMATE_MODE_HEAT))
++    this->mode = climate::CLIMATE_MODE_OFF;
+   this->ac_state.mode = this->mode;
++  if (this->nanoex_switch_ != nullptr)
++    this->nanoex_switch_->publish_state(this->ac_state.nanoex);
+   this->ac_state.preset = PANAAC_PRESET_NONE;
+   if (this->preset.has_value()) {
+     if (*this->preset == climate::CLIMATE_PRESET_BOOST)
+@@ -257,7 +262,8 @@ climate::ClimateTraits PanaACV2Climate::traits() {
+   if (this->supports_fan_only_)
+     traits.add_supported_mode(climate::CLIMATE_MODE_FAN_ONLY);
+   traits.add_supported_mode(climate::CLIMATE_MODE_DRY);
+-  traits.add_supported_mode(climate::CLIMATE_MODE_AUTO);
++  if (!this->nx_)
++    traits.add_supported_mode(climate::CLIMATE_MODE_AUTO);
+ 
+   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
+ 
+@@ -394,7 +400,20 @@ void PanaACV2Climate::update_selects_() {
+     this->swingh_->set_swinghpos(ac_state.swing_h_pos);
+ }
+ 
++void NanoeXSwitch::write_state(bool enabled) { this->parent_->set_nanoex(enabled); }
++
++void PanaACV2Climate::set_nanoex(bool enabled) {
++  if (this->nanoex_switch_ == nullptr || enabled == this->ac_state.nanoex)
++    return;
++  this->ac_state.nanoex = enabled;
++  this->publish_state_by_mode_();
++  if (this->ac_state.mode != climate::CLIMATE_MODE_OFF)
++    this->transmit_data_();
++}
++
+ void PanaACV2Climate::publish_state_by_mode_() {
++  if (this->nanoex_switch_ != nullptr)
++    this->nanoex_switch_->publish_state(this->ac_state.nanoex);
+   if (this->mqtt_enabled_) {
+ #ifdef USE_MQTT
+     this->publish_state_();
+@@ -427,6 +446,9 @@ void PanaACV2Climate::control(const climate::ClimateCall &call) {
+ 
+   if (call.get_mode().has_value()) {
+     auto mode = *call.get_mode();
++    if (this->nx_ && mode != climate::CLIMATE_MODE_OFF && mode != climate::CLIMATE_MODE_COOL &&
++        mode != climate::CLIMATE_MODE_DRY && mode != climate::CLIMATE_MODE_FAN_ONLY)
++      return;
+     if (mode == climate::CLIMATE_MODE_HEAT && !this->supports_heat_) {
+       ESP_LOGW(TAG, "Heat mode not supported");
+       mode = climate::CLIMATE_MODE_OFF;
+@@ -705,6 +727,8 @@ void PanaACV2Climate::publish_state_() {
+   this->publish_json(this->state_topic_(), [this](JsonObject root) {
+     root["mode"] = mode_to_str(climate_mode_to_mode(this->ac_state.mode));
+     root["target_temperature"] = this->ac_state.temp;
++    if (this->nanoex_switch_ != nullptr)
++      root["nanoex"] = this->ac_state.nanoex;
+     root["fan_mode"] = (this->ac_state.preset == PANAAC_PRESET_POWERFUL && this->supports_powerful_)
+                           ? STR_FAN_POWERFUL
+                           : fan_level_to_str(this->ac_state.fan_level);
+@@ -733,7 +757,10 @@ void PanaACV2Climate::publish_traits_() {
+     if (this->supports_fan_only_)
+       hvac_modes.add("fan_only");
+     hvac_modes.add("dry");
+-    hvac_modes.add("auto");
++    if (!this->nx_)
++      hvac_modes.add("auto");
++    if (this->nanoex_switch_ != nullptr)
++      root["supports_nanoex"] = true;
+ 
+     // 3-level ACs expose Level 1/3/5; 5-level ACs add Level 2 and 4 (see setup()).
+     JsonArray fan_modes = root["fan_modes"].to<JsonArray>();
+@@ -853,13 +880,19 @@ void PanaACV2Climate::on_set_json_(const std::string &topic, JsonObject root) {
+       swing_changed = true;
+   }
+ 
++  bool nanoex_changed = this->nanoex_switch_ != nullptr && root["nanoex"].is<bool>() &&
++                        root["nanoex"].as<bool>() != this->ac_state.nanoex;
++  if (nanoex_changed)
++    this->ac_state.nanoex = root["nanoex"].as<bool>();
++
+   // Exactly one emit for the whole command, only if something actually changed.
+   this->mqtt_command_active_ = false;
+-  if (this->pending_change_ || swing_changed) {
++  if (this->pending_change_ || swing_changed || nanoex_changed) {
+     this->sync_to_climate_();
+     this->publish_state_by_mode_();  // reflect before the blocking IR send
+     this->update_selects_();
+-    this->transmit_data_();
++    if (this->pending_change_ || swing_changed || this->ac_state.mode != climate::CLIMATE_MODE_OFF)
++      this->transmit_data_();
+   }
+ }
+ #endif  // USE_MQTT
+@@ -927,6 +960,16 @@ void PanaACV2Climate::transmit_data_() {
+     second_frame[PANAAC_BYTEPOS_SWINGH] |= PANAAC_SWINGH_NONE;
+   }
+ 
++  // S-18PU3TA: observed mode flag also present on OFF. Keep the user setpoint in memory.
++  if (this->nx_) {
++    second_frame[5] |= 0x08;
++    if (this->ac_state.mode == climate::CLIMATE_MODE_FAN_ONLY)
++      second_frame[6] = 0x36;
++  }
++  // Capture J retains the preference even in a power-off command.
++  if (this->nanoex_switch_ != nullptr && this->ac_state.nanoex)
++    second_frame[17] |= 0x04;
++
+   // checksum
+   for (uint8_t i = 0; i < 18; i++)
+     second_frame[18] += second_frame[i];
+@@ -1077,6 +1120,8 @@ bool PanaACV2Climate::decode_state_(std::span<const uint8_t> state_bytes, Climat
+     return false;
+   }
+ 
++  state.nanoex = this->nanoex_switch_ != nullptr && (state_bytes[17] & 0x04) != 0;
++
+   // operation mode
+   if ((state_bytes[PANAAC_BYTEPOS_POWER] & PANAAC_POWER_MASK) == PANAAC_POWER_OFF) {
+     state.mode = climate::CLIMATE_MODE_OFF;
+@@ -1207,6 +1252,10 @@ bool PanaACV2Climate::decode_and_apply_(std::span<const uint8_t> state_bytes) {
+     decoded.fan_mode = this->ac_state.fan_mode;
+   }
+ 
++  if (this->nx_ && decoded.mode == climate::CLIMATE_MODE_AUTO)
++    return false;
++  if (this->nx_ && decoded.mode == climate::CLIMATE_MODE_FAN_ONLY)
++    decoded.temp = this->ac_state.temp;
+   this->ac_state = decoded;
+   this->sync_to_climate_();
+   this->update_selects_();
+diff --git a/esphome/components/panaac_v2/panaac_v2.h b/esphome/components/panaac_v2/panaac_v2.h
+index 06f7dce..41c9f86 100644
+--- a/esphome/components/panaac_v2/panaac_v2.h
++++ b/esphome/components/panaac_v2/panaac_v2.h
+@@ -18,6 +18,7 @@
+ 
+ #include "definitions.h"
+ #include "extra.h"
++#include "esphome/components/switch/switch.h"
+ #include "esphome/components/climate/climate.h"
+ #include "esphome/components/remote_base/remote_base.h"
+ #include "esphome/components/sensor/sensor.h"
+@@ -34,6 +35,16 @@
+ 
+ namespace esphome::panaac_v2 {
+ 
++class PanaACV2Climate;
++class NanoeXSwitch : public switch_::Switch {
++ public:
++  explicit NanoeXSwitch(PanaACV2Climate *parent) : parent_(parent) {}
++
++ protected:
++  void write_state(bool enabled) override;
++  PanaACV2Climate *parent_;
++};
++
+ /** PanaAC v2 — Panasonic AC controller with two exposure modes.
+  *
+  * The IR encode/decode core and the canonical `ac_state` (mode/temp/fan_level/swing positions)
+@@ -67,6 +78,9 @@ class PanaACV2Climate : public climate::Climate,
+                         public remote_base::RemoteTransmittable {
+  public:
+   PanaACV2Climate();
++  void set_nx(bool enabled) { this->nx_ = enabled; }
++  void set_nanoex_switch(NanoeXSwitch *sw) { this->nanoex_switch_ = sw; }
++  void set_nanoex(bool enabled);
+ 
+   void set_topic_prefix(const std::string &topic_prefix) { this->topic_prefix_ = topic_prefix; }
+   void set_mqtt_enabled(bool enabled) { this->mqtt_enabled_ = enabled; }
+@@ -135,6 +149,8 @@ class PanaACV2Climate : public climate::Climate,
+   std::string topic_prefix_;
+   bool mqtt_enabled_{false};
+ 
++  bool nx_{false};
++  NanoeXSwitch *nanoex_switch_{nullptr};
+   bool supports_cool_{true};
+   bool supports_heat_{false};
+   bool supports_powerful_{false};
+diff --git a/esphome/s18pu3ta.yaml b/esphome/s18pu3ta.yaml
+new file mode 100644
+index 0000000..26fa668
+--- /dev/null
++++ b/esphome/s18pu3ta.yaml
+@@ -0,0 +1,15 @@
++# Merge into your existing device YAML. Keep your actual IDs, IR wiring and MQTT/API settings.
++external_components:
++  - source: components
++    components: [panaac_v2]
++
++panaac_v2:
++  id: living_room_ac
++  name: "Panasonic Cassette"
++  receiver_id: ir_receiver
++  transmitter_id: ir_transmitter
++  ir_control: true  # IR LED. Use false for direct-wired control.
++  s18pu3ta: true
++  nanoex:
++    id: nanoex_switch
++    name: "Nanoe X"
+diff --git a/tests/check_nx.py b/tests/check_nx.py
+new file mode 100644
+index 0000000..c7f1f65
+--- /dev/null
++++ b/tests/check_nx.py
+@@ -0,0 +1,63 @@
++"""Run with Python 3, installed ESPHome and g++ with C++20. No connected device required."""
++from pathlib import Path
++import esphome, subprocess, tempfile
++base = Path(__file__).resolve().parents[1] / 'esphome/components/panaac_v2'
++src = (base/'panaac_v2.cpp').read_text()
++def section(first,last):
++    i=src.index(first)
++    return src[i:src.index(last,i)]
++code = """
++#include "definitions.h"
++#include <array>
++#include <span>
++#include <cassert>
++#include <cstdio>
++namespace esphome::panaac_v2 {
++""" + section('inline climate::ClimateFanMode fan_level_to_standard','}  // namespace') + """
++struct Harness {
++  ClimateState ac_state{};
++  bool nx_=true,supports_powerful_=false,supports_eco_=false,supports_quiet_=false,swing_horizontal_=false;
++  int sends=0, reports=0;
++  int *nanoex_switch_=&sends;
++  void transmit_data_(){++sends;}
++  void publish_state_by_mode_(){++reports;}
++""" + section('void PanaACV2Climate::set_nanoex(', 'void PanaACV2Climate::publish_state_by_mode_').replace('PanaACV2Climate::','') + section('bool PanaACV2Climate::decode_state_(', 'bool PanaACV2Climate::decode_and_apply_').replace('PanaACV2Climate::','') + """
++  auto encode(){
++""" + section('  static const std::array<uint8_t, 8> FIRST_FRAME', '#if (ESPHOME_LOG_LEVEL') + """
++    return second_frame;
++  }
++};
++}
++using namespace esphome::panaac_v2;
++int main(){
++  Harness h;
++  for (auto f : std::array{
++"""
++# Second-frame bytes after reversing each AEHA octet, with the common bytes factored out.
++for mode,temp,fan,check in [(0x39,50,175,27),(0x39,52,175,29),(0x29,50,175,11),(0x69,54,175,79),
++                             (0x39,50,63,171),(0x39,50,127,235),(0x39,50,161,13),(0x39,50,165,17),
++                             (0x39,51,175,28),(0x38,50,175,26)]:
++    code+=f'    std::array<uint8_t,19>{{2,32,224,4,0,{mode},{temp},128,{fan},0,0,14,224,0,0,137,0,4,{check}}},\n'
++code+="""
++  }){
++    assert(h.decode_state_(f,h.ac_state) && h.ac_state.nanoex);
++    if(f[5]==0x69) h.ac_state.temp=25;
++    assert(h.encode()==f);
++    f[17]=0;
++    assert(!h.decode_state_(f,h.ac_state));
++    f[18]-=4;
++    assert(h.decode_state_(f,h.ac_state) && !h.ac_state.nanoex && h.encode()==f);
++  }
++  h.set_nanoex(true);
++  assert(h.sends==0 && h.reports==1 && h.encode()[17]==4);
++  h.ac_state.mode=esphome::climate::CLIMATE_MODE_COOL;
++  h.set_nanoex(false);
++  assert(h.sends==1 && h.reports==2);
++  for(int i=32;i<=60;++i){h.ac_state.temp=i/2.0f; assert(h.encode()[6]==i);}
++  puts("PASS: 10 complete frames, synthetic OFF variants, bad checksums, switch and 29 setpoints");
++}
++"""
++with tempfile.TemporaryDirectory() as tmp:
++    exe=Path(tmp)/'check'
++    subprocess.run(['g++','-std=c++20','-DUSE_HOST','-I'+str(base),'-I'+str(Path(esphome.__file__).resolve().parents[1]),'-x','c++','-','-o',str(exe)],input=code,text=True,check=True)
++    subprocess.run([exe],check=True)

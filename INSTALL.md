@@ -246,3 +246,7 @@ Install the Home Assistant custom integration from
 | HA integration shows unavailable | MQTT broker not configured in HA, or topic prefix mismatch. |
 | IR does not transmit | `ir_control: false`, or LED wiring/driver problem. |
 | State updates from physical remote do not appear | `remote_receiver` tolerance/pin/wiring issue, or non-Panasonic remote protocol. |
+
+## S-18PU3TA installation
+
+See [NANOEX.md](NANOEX.md) and the fragment in esphome/s18pu3ta.yaml.

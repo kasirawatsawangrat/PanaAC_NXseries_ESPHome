@@ -165,7 +165,12 @@ void PanaACV2Climate::setup() {
 
   // Derive canonical ac_state from the restored Climate fields (do NOT transmit on boot — the
   // AC must not be commanded just because the ESP booted).
+  if (this->nx_ && (this->mode == climate::CLIMATE_MODE_AUTO ||
+                    this->mode == climate::CLIMATE_MODE_HEAT_COOL || this->mode == climate::CLIMATE_MODE_HEAT))
+    this->mode = climate::CLIMATE_MODE_OFF;
   this->ac_state.mode = this->mode;
+  if (this->nanoex_switch_ != nullptr)
+    this->nanoex_switch_->publish_state(this->ac_state.nanoex);
   this->ac_state.preset = PANAAC_PRESET_NONE;
   if (this->preset.has_value()) {
     if (*this->preset == climate::CLIMATE_PRESET_BOOST)
@@ -257,7 +262,8 @@ climate::ClimateTraits PanaACV2Climate::traits() {
   if (this->supports_fan_only_)
     traits.add_supported_mode(climate::CLIMATE_MODE_FAN_ONLY);
   traits.add_supported_mode(climate::CLIMATE_MODE_DRY);
-  traits.add_supported_mode(climate::CLIMATE_MODE_AUTO);
+  if (!this->nx_)
+    traits.add_supported_mode(climate::CLIMATE_MODE_AUTO);
 
   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
 
@@ -394,7 +400,20 @@ void PanaACV2Climate::update_selects_() {
     this->swingh_->set_swinghpos(ac_state.swing_h_pos);
 }
 
+void NanoeXSwitch::write_state(bool enabled) { this->parent_->set_nanoex(enabled); }
+
+void PanaACV2Climate::set_nanoex(bool enabled) {
+  if (this->nanoex_switch_ == nullptr || enabled == this->ac_state.nanoex)
+    return;
+  this->ac_state.nanoex = enabled;
+  this->publish_state_by_mode_();
+  if (this->ac_state.mode != climate::CLIMATE_MODE_OFF)
+    this->transmit_data_();
+}
+
 void PanaACV2Climate::publish_state_by_mode_() {
+  if (this->nanoex_switch_ != nullptr)
+    this->nanoex_switch_->publish_state(this->ac_state.nanoex);
   if (this->mqtt_enabled_) {
 #ifdef USE_MQTT
     this->publish_state_();
@@ -427,6 +446,9 @@ void PanaACV2Climate::control(const climate::ClimateCall &call) {
 
   if (call.get_mode().has_value()) {
     auto mode = *call.get_mode();
+    if (this->nx_ && mode != climate::CLIMATE_MODE_OFF && mode != climate::CLIMATE_MODE_COOL &&
+        mode != climate::CLIMATE_MODE_DRY && mode != climate::CLIMATE_MODE_FAN_ONLY)
+      return;
     if (mode == climate::CLIMATE_MODE_HEAT && !this->supports_heat_) {
       ESP_LOGW(TAG, "Heat mode not supported");
       mode = climate::CLIMATE_MODE_OFF;
@@ -705,6 +727,8 @@ void PanaACV2Climate::publish_state_() {
   this->publish_json(this->state_topic_(), [this](JsonObject root) {
     root["mode"] = mode_to_str(climate_mode_to_mode(this->ac_state.mode));
     root["target_temperature"] = this->ac_state.temp;
+    if (this->nanoex_switch_ != nullptr)
+      root["nanoex"] = this->ac_state.nanoex;
     root["fan_mode"] = (this->ac_state.preset == PANAAC_PRESET_POWERFUL && this->supports_powerful_)
                           ? STR_FAN_POWERFUL
                           : fan_level_to_str(this->ac_state.fan_level);
@@ -733,7 +757,10 @@ void PanaACV2Climate::publish_traits_() {
     if (this->supports_fan_only_)
       hvac_modes.add("fan_only");
     hvac_modes.add("dry");
-    hvac_modes.add("auto");
+    if (!this->nx_)
+      hvac_modes.add("auto");
+    if (this->nanoex_switch_ != nullptr)
+      root["supports_nanoex"] = true;
 
     // 3-level ACs expose Level 1/3/5; 5-level ACs add Level 2 and 4 (see setup()).
     JsonArray fan_modes = root["fan_modes"].to<JsonArray>();
@@ -853,13 +880,19 @@ void PanaACV2Climate::on_set_json_(const std::string &topic, JsonObject root) {
       swing_changed = true;
   }
 
+  bool nanoex_changed = this->nanoex_switch_ != nullptr && root["nanoex"].is<bool>() &&
+                        root["nanoex"].as<bool>() != this->ac_state.nanoex;
+  if (nanoex_changed)
+    this->ac_state.nanoex = root["nanoex"].as<bool>();
+
   // Exactly one emit for the whole command, only if something actually changed.
   this->mqtt_command_active_ = false;
-  if (this->pending_change_ || swing_changed) {
+  if (this->pending_change_ || swing_changed || nanoex_changed) {
     this->sync_to_climate_();
     this->publish_state_by_mode_();  // reflect before the blocking IR send
     this->update_selects_();
-    this->transmit_data_();
+    if (this->pending_change_ || swing_changed || this->ac_state.mode != climate::CLIMATE_MODE_OFF)
+      this->transmit_data_();
   }
 }
 #endif  // USE_MQTT
@@ -926,6 +959,16 @@ void PanaACV2Climate::transmit_data_() {
   } else {
     second_frame[PANAAC_BYTEPOS_SWINGH] |= PANAAC_SWINGH_NONE;
   }
+
+  // S-18PU3TA: observed mode flag also present on OFF. Keep the user setpoint in memory.
+  if (this->nx_) {
+    second_frame[5] |= 0x08;
+    if (this->ac_state.mode == climate::CLIMATE_MODE_FAN_ONLY)
+      second_frame[6] = 0x36;
+  }
+  // Capture J retains the preference even in a power-off command.
+  if (this->nanoex_switch_ != nullptr && this->ac_state.nanoex)
+    second_frame[17] |= 0x04;
 
   // checksum
   for (uint8_t i = 0; i < 18; i++)
@@ -1077,6 +1120,8 @@ bool PanaACV2Climate::decode_state_(std::span<const uint8_t> state_bytes, Climat
     return false;
   }
 
+  state.nanoex = this->nanoex_switch_ != nullptr && (state_bytes[17] & 0x04) != 0;
+
   // operation mode
   if ((state_bytes[PANAAC_BYTEPOS_POWER] & PANAAC_POWER_MASK) == PANAAC_POWER_OFF) {
     state.mode = climate::CLIMATE_MODE_OFF;
@@ -1207,6 +1252,10 @@ bool PanaACV2Climate::decode_and_apply_(std::span<const uint8_t> state_bytes) {
     decoded.fan_mode = this->ac_state.fan_mode;
   }
 
+  if (this->nx_ && decoded.mode == climate::CLIMATE_MODE_AUTO)
+    return false;
+  if (this->nx_ && decoded.mode == climate::CLIMATE_MODE_FAN_ONLY)
+    decoded.temp = this->ac_state.temp;
   this->ac_state = decoded;
   this->sync_to_climate_();
   this->update_selects_();
