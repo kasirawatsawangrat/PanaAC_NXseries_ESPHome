@@ -1,0 +1,15 @@
+# Merge into your existing device YAML. Keep your actual IDs, IR wiring and MQTT/API settings.
+external_components:
+  - source: components
+    components: [panaac_v2]
+
+panaac_v2:
+  id: living_room_ac
+  name: "Panasonic Cassette"
+  receiver_id: ir_receiver
+  transmitter_id: ir_transmitter
+  ir_control: true  # IR LED. Use false for direct-wired control.
+  s18pu3ta: true
+  nanoex:
+    id: nanoex_switch
+    name: "Nanoe X"
