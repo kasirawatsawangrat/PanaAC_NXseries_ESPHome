@@ -80,7 +80,7 @@ CONFIG_SCHEMA = climate.climate_schema(PanaACV2Climate).extend({
     cv.Optional(CONF_NANOEX): switch.switch_schema(
         NanoeXSwitch, icon="mdi:air-purifier", block_inverted=True
     ),
-    cv.Required(CONF_RECEIVER_ID): cv.use_id(remote_base.RemoteReceiverBase),
+    cv.Optional(CONF_RECEIVER_ID): cv.use_id(remote_base.RemoteReceiverBase),
     cv.Required(CONF_TRANSMITTER_ID): cv.use_id(remote_base.RemoteTransmitterBase),
     cv.Optional(CONF_TOPIC_PREFIX): cv.string,
     cv.Optional(CONF_HIDE_LEGACY_COMPS, default=False): cv.boolean,
@@ -97,7 +97,7 @@ CONFIG_SCHEMA = climate.climate_schema(PanaACV2Climate).extend({
     cv.Optional(CONF_IR_CONTROL, default=False): cv.boolean,
     cv.GenerateID(CONF_SWINGV_ID): cv.declare_id(PanaACV2SwingV),
     cv.GenerateID(CONF_SWINGH_ID): cv.declare_id(PanaACV2SwingH),
-}).extend(cv.COMPONENT_SCHEMA).extend(remote_base.REMOTE_TRANSMITTABLE_SCHEMA).extend(remote_base.REMOTE_LISTENER_SCHEMA)
+}).extend(cv.COMPONENT_SCHEMA).extend(remote_base.REMOTE_TRANSMITTABLE_SCHEMA)
 
 
 async def _make_select(select_id, name, icon, parent, device_id=None, hide=False):
@@ -152,7 +152,8 @@ async def to_code(config):
 
     var = await climate.new_climate(config)
     await cg.register_component(var, config)
-    await remote_base.register_listener(var, config)
+    if CONF_RECEIVER_ID in config:
+        await remote_base.register_listener(var, config)
     await remote_base.register_transmittable(var, config)
 
     cg.add(var.set_mqtt_enabled(mqtt_enabled))
